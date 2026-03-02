@@ -1,5 +1,6 @@
 using Brittany_Salon_Backend.Application.DTOs.Payment;
 using Brittany_Salon_Backend.Application.Services.Interfaces;
+using Brittany_Salon_Backend.Domain.Constants;
 using Brittany_Salon_Backend.Domain.Entities;
 using Brittany_Salon_Backend.Infrastructure.Logging;
 using Brittany_Salon_Backend.Infrastructure.Persistence;
@@ -129,14 +130,12 @@ namespace Brittany_Salon_Backend.Application.Services
         {
             _logger.LogInfo("Iniciando creación de pago para cita ID: {AppointmentId}", dto.AppointmentId);
 
-            // Validar que la cita existe
             var appointment = await _db.Appointments.FindAsync(dto.AppointmentId);
             if (appointment == null)
             {
                 throw new ArgumentException("La cita especificada no existe.");
             }
 
-            // Crear entidad
             var entity = new Payment
             {
                 AppointmentId = dto.AppointmentId,
@@ -158,7 +157,6 @@ namespace Brittany_Salon_Backend.Application.Services
         {
             _logger.LogInfo("Iniciando creación de pago y reducción de saldo para cita ID: {AppointmentId}", dto.AppointmentId);
 
-            // Validar que la cita existe
             var appointment = await _db.Appointments
                 .Include(a => a.Client)
                 .FirstOrDefaultAsync(a => a.AppointmentId == dto.AppointmentId);
@@ -167,7 +165,6 @@ namespace Brittany_Salon_Backend.Application.Services
                 throw new ArgumentException("La cita especificada no existe.");
             }
 
-            // Crear entidad
             var entity = new Payment
             {
                 AppointmentId = dto.AppointmentId,
@@ -180,7 +177,6 @@ namespace Brittany_Salon_Backend.Application.Services
 
             _db.Payments.Add(entity);
 
-            // Reducir el saldo pendiente del cliente
             appointment.Client.PendingBalance -= dto.Amount;
 
             await _db.SaveChangesAsync();
@@ -200,7 +196,6 @@ namespace Brittany_Salon_Backend.Application.Services
                 return false;
             }
 
-            // Validar datos modificados
             if (dto.Amount.HasValue && dto.Amount.Value <= 0)
             {
                 throw new ArgumentException("El monto debe ser mayor a 0.");
@@ -216,7 +211,6 @@ namespace Brittany_Salon_Backend.Application.Services
                 throw new ArgumentException("Las notas no pueden exceder 255 caracteres.");
             }
 
-            // Actualizar campos
             if (dto.Amount.HasValue)
                 entity.Amount = dto.Amount.Value;
 
@@ -239,7 +233,10 @@ namespace Brittany_Salon_Backend.Application.Services
         {
             _logger.LogInfo("Desactivando pago ID: {Id}", id);
 
-            var payment = await _db.Payments.FindAsync(id);
+            var payment = await _db.Payments
+                .Include(p => p.Appointment)
+                .FirstOrDefaultAsync(p => p.PaymentId == id);
+
             if (payment == null)
             {
                 _logger.LogWarning("Pago con ID {Id} no encontrado", id);
@@ -248,9 +245,49 @@ namespace Brittany_Salon_Backend.Application.Services
 
             payment.IsActive = false;
             await _db.SaveChangesAsync();
+            if (payment.Appointment != null)
+            {
+                await CheckAndUpdateAppointmentStatusAsync(payment.Appointment);
+               
+                await _db.SaveChangesAsync();
+            }
 
             _logger.LogInfo("Pago {Id} desactivado exitosamente", id);
             return true;
+        }
+
+        private async Task CheckAndUpdateAppointmentStatusAsync(Appointment appointment)
+        {
+            if (!AppointmentStatuses.CanRevertToPendingPayment(appointment.AppointmentStatus))
+            {
+                return;
+            }
+
+            var appointmentTotal = await CalculateAppointmentTotalAsync(appointment.AppointmentId);
+
+            var totalPayments = await _db.Payments
+                .Where(p => p.AppointmentId == appointment.AppointmentId && p.IsActive)
+                .SumAsync(p => p.Amount);
+            if (totalPayments < appointmentTotal)
+            {
+                appointment.AppointmentStatus = AppointmentStatuses.CompletedPendingPayment;
+                _logger.LogInfo("Estado de cita {AppointmentId} cambiado a 'Completada con saldo pendiente'", 
+                    appointment.AppointmentId);
+            }
+        }
+
+        private async Task<decimal> CalculateAppointmentTotalAsync(int appointmentId)
+        {
+            var servicesTotal = await _db.AppointmentServices
+                .Where(aps => aps.AppointmentId == appointmentId)
+                .SumAsync(aps => aps.ServicePrice ?? 0);
+
+            var productsTotal = await _db.AppointmentProducts
+                .Include(ap => ap.Product)
+                .Where(ap => ap.AppointmentId == appointmentId)
+                .SumAsync(ap => ap.Quantity * ap.Product.Price);
+
+            return servicesTotal + productsTotal;
         }
 
         private static PaymentReadDto MapToReadDto(Payment payment)

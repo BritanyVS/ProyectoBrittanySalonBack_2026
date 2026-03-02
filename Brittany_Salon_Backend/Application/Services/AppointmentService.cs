@@ -581,7 +581,6 @@ namespace Brittany_Salon_Backend.Application.Services
 
             _logger.LogInfo("CompleteAsync: Nuevo estado: {NewStatus}, PendingBalance: {Balance}", newStatus, pendingBalance);
 
-            // Descontar del inventario
             var shouldDiscount = ShouldDiscountInventory(previousStatus, newStatus);
             _logger.LogInfo("CompleteAsync: ShouldDiscount: {ShouldDiscount}", shouldDiscount);
 
@@ -779,8 +778,11 @@ namespace Brittany_Salon_Backend.Application.Services
 
             var currentStatus = appointment.AppointmentStatus ?? string.Empty;
 
+            var isValidPaymentDeletionTransition = AppointmentStatuses.IsValidPaymentDeletionTransition(currentStatus, newStatus);
+
             if (AppointmentStatuses.IsFinalState(currentStatus) && 
-                !string.Equals(currentStatus, AppointmentStatuses.Cancelled, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(currentStatus, AppointmentStatuses.Cancelled, StringComparison.OrdinalIgnoreCase) &&
+                !isValidPaymentDeletionTransition)
                 throw new InvalidOperationException("No se puede cambiar el estado de una cita en estado final.");
 
             if (string.Equals(currentStatus, newStatus, StringComparison.OrdinalIgnoreCase))

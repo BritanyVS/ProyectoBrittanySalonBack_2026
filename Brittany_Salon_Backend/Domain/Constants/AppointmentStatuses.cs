@@ -32,5 +32,12 @@ namespace Brittany_Salon_Backend.Domain.Constants
         public static bool CanBeEdited(string? status) =>
             string.Equals(status, Pending, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(status, Confirmed, StringComparison.OrdinalIgnoreCase);
+
+        public static bool CanRevertToPendingPayment(string? status) =>
+            string.Equals(status, Finalized, StringComparison.OrdinalIgnoreCase);
+
+        public static bool IsValidPaymentDeletionTransition(string? fromStatus, string? toStatus) =>
+            string.Equals(fromStatus, Finalized, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(toStatus, CompletedPendingPayment, StringComparison.OrdinalIgnoreCase);
     }
 }
