@@ -326,18 +326,39 @@ namespace Brittany_Salon_Backend.Application.Services
                 return false;
             }
 
-            if (inventory.IsActive)
+            // Reactivar inventario si está inactivo
+            if (!inventory.IsActive)
             {
-                _logger.LogInfo("Inventario ya está activo. InventoryId: {InventoryId}", inventoryId);
-                return true; // ya estaba activo, no es error
+                inventory.IsActive = true;
+                inventory.LastUpdatedAt = DateTime.Now;
+
+                _logger.LogInfo("Inventario reactivado para InventoryId: {InventoryId}", inventoryId);
+            }
+            else
+            {
+                _logger.LogInfo("Inventario ya estaba activo. InventoryId: {InventoryId}", inventoryId);
             }
 
-            inventory.IsActive = true;
-            inventory.LastUpdatedAt = DateTime.Now;
+            // Buscar el producto asociado
+            var product = await _db.Products
+                .FirstOrDefaultAsync(p => p.ProductId == inventory.ProductId);
 
-            _logger.LogInfo("Inventario reactivado para InventoryId: {InventoryId}", inventoryId);
+            if (product == null)
+            {
+                _logger.LogWarning(
+                    "Producto asociado no encontrado al reactivar inventario. ProductId: {ProductId}",
+                    inventory.ProductId);
+            }
+            else if (!product.IsActive)
+            {
+                product.IsActive = true;
+
+                _logger.LogInfo(
+                    "Producto reactivado automáticamente por reactivación de inventario. ProductId: {ProductId}",
+                    product.ProductId);
+            }
+
             await _db.SaveChangesAsync();
-
             return true;
         }
     }
